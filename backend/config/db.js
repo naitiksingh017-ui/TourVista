@@ -13,7 +13,7 @@ async function connectDatabase() {
     return { mode: 'existing', uri: 'cached' };
   }
 
-  const configuredUri = (process.env.MONGO_URI || '').trim();
+  const configuredUri = (process.env.MONGO_URI || process.env.MONGODB_URI || '').trim();
 
   if (configuredUri) {
     try {
@@ -32,7 +32,7 @@ async function connectDatabase() {
 
   if (process.env.VERCEL) {
     throw new Error(
-      'MONGO_URI environment variable is required when deploying TourVista on Vercel serverless functions.'
+      'MONGO_URI (or MONGODB_URI) environment variable is required when deploying TourVista on Vercel serverless functions.'
     );
   }
 
