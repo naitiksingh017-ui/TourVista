@@ -9,6 +9,10 @@ let memoryServer = null;
  * embedded MongoDB instance persisted locally under backend/data/mongodb.
  */
 async function connectDatabase() {
+  if (mongoose.connection.readyState === 1) {
+    return { mode: 'existing', uri: 'cached' };
+  }
+
   const configuredUri = (process.env.MONGO_URI || '').trim();
 
   if (configuredUri) {
@@ -19,8 +23,17 @@ async function connectDatabase() {
       console.log(`[DB] Connected to configured MongoDB: ${mongoose.connection.host}`);
       return { mode: 'external', uri: configuredUri };
     } catch (error) {
+      if (process.env.VERCEL) {
+        throw new Error(`Failed to connect to MONGO_URI on Vercel: ${error.message}`);
+      }
       console.warn(`[DB] Configured MONGO_URI failed (${error.message}). Falling back to embedded MongoDB.`);
     }
+  }
+
+  if (process.env.VERCEL) {
+    throw new Error(
+      'MONGO_URI environment variable is required when deploying TourVista on Vercel serverless functions.'
+    );
   }
 
   const { MongoMemoryServer } = require('mongodb-memory-server');
