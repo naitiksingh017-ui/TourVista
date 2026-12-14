@@ -240,4 +240,45 @@ router.get('/export', protect, adminOnly, async (req, res, next) => {
   }
 });
 
+/**
+ * GET /api/analytics/export-bundle (Admin)
+ * Download full Databricks / Google Drive compatible JSON dataset bundle.
+ */
+router.get('/export-bundle', protect, adminOnly, async (_req, res, next) => {
+  try {
+    const [destinations, bookings, reviews, tourismRecords, visitors] = await Promise.all([
+      Destination.find().lean(),
+      Booking.find().populate('destination', 'name slug country').lean(),
+      Review.find().populate('destination', 'name slug').populate('user', 'name country').lean(),
+      TourismRecord.find().populate('destination', 'name country region category').lean(),
+      User.find().select('-password').lean(),
+    ]);
+
+    const bundle = {
+      exportedAt: new Date().toISOString(),
+      source: 'TourVista Smart Tourism & Travel Management System',
+      counts: {
+        destinations: destinations.length,
+        bookings: bookings.length,
+        reviews: reviews.length,
+        tourismRecords: tourismRecords.length,
+        visitors: visitors.length,
+      },
+      datasets: {
+        destinations,
+        bookings,
+        reviews,
+        tourismRecords,
+        visitors,
+      },
+    };
+
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', 'attachment; filename="tourvista-databricks-bundle.json"');
+    return res.status(200).send(JSON.stringify(bundle, null, 2));
+  } catch (error) {
+    return next(error);
+  }
+});
+
 module.exports = router;

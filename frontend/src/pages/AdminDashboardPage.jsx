@@ -136,6 +136,22 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const handleExportBundle = async () => {
+    try {
+      const response = await api.get('/analytics/export-bundle', { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', 'tourvista-databricks-bundle.json');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      notify('Exported full TourVista JSON bundle for Google Drive / Databricks.');
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
   // Destination CRUD
   const openCreateDest = () => {
     setEditingDestId(null);
@@ -346,6 +362,13 @@ export default function AdminDashboardPage() {
           >
             <Download className="h-4 w-4 text-[#2A9D8F]" />
             Export Telemetry CSV
+          </button>
+          <button
+            onClick={handleExportBundle}
+            className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-xs transition hover:bg-stone-50"
+          >
+            <Database className="h-4 w-4 text-[#E36414]" />
+            Export Databricks JSON
           </button>
           <button
             onClick={openCreateDest}
