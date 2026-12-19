@@ -16,6 +16,7 @@ const reviewRoutes = require('./routes/reviewRoutes');
 const tourismRecordRoutes = require('./routes/tourismRecordRoutes');
 const userRoutes = require('./routes/userRoutes');
 const analyticsRoutes = require('./routes/analyticsRoutes');
+const databricksRoutes = require('./routes/databricksRoutes');
 
 let readyPromise = null;
 
@@ -71,6 +72,7 @@ app.use('/api/reviews', reviewRoutes);
 app.use('/api/tourism-records', tourismRecordRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/databricks', databricksRoutes);
 
 // Serve built React frontend in standalone Node production mode
 const frontendDistPath = path.join(__dirname, '..', 'frontend', 'dist');

@@ -19,6 +19,7 @@ TourVista is a full-stack **MERN (MongoDB, Express.js, React, Node.js)** smart t
 - **Bookings Management**: Filter and update booking statuses (`Pending`, `Confirmed`, `Completed`, `Cancelled`).
 - **Tourism Data Collection Records**: Add, edit, and delete monthly tourism telemetry records (`domesticVisitors`, `internationalVisitors`, `avgStayDays`, `tourismRevenueUSD`, `satisfactionIndex`).
 - **Visitor Directory & Review Moderation**: View registered visitors with booking/spend metrics, toggle account status, and moderate feedback reviews.
+- **Databricks Lakehouse Integration**: Sync live MongoDB collections directly to Databricks Delta Lake (`POST /api/databricks/sync`), export JSON/CSV bundles, or import [`databricks/tourvista_lakehouse_pipeline.py`](databricks/tourvista_lakehouse_pipeline.py) to build Bronze/Silver/Gold Delta tables.
 
 ## Tech Stack
 - **Frontend**: React 19, Vite, Tailwind CSS v4, React Router v7, Recharts, Lucide Icons, Axios

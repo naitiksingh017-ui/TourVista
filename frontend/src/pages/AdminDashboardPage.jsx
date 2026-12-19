@@ -11,6 +11,9 @@ import {
   Edit3,
   CheckCircle2,
   X,
+  Cloud,
+  RefreshCw,
+  FileCode2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -32,6 +35,7 @@ const TABS = [
   { id: 'bookings', label: 'Bookings', icon: Briefcase },
   { id: 'records', label: 'Tourism Records', icon: Database },
   { id: 'visitors', label: 'Visitors & Reviews', icon: Users },
+  { id: 'databricks', label: 'Databricks Sync', icon: Cloud },
 ];
 
 const EMPTY_DEST_FORM = {
@@ -86,6 +90,9 @@ export default function AdminDashboardPage() {
   const [recordForm, setRecordForm] = useState(EMPTY_RECORD_FORM);
 
   const [bookingFilter, setBookingFilter] = useState('All');
+  const [databricksStatus, setDatabricksStatus] = useState(null);
+  const [databricksBusy, setDatabricksBusy] = useState(false);
+  const [databricksResult, setDatabricksResult] = useState('');
 
   const notify = (msg) => {
     setBannerMsg(msg);
@@ -95,13 +102,14 @@ export default function AdminDashboardPage() {
   const loadAllAdminData = async () => {
     setLoading(true);
     try {
-      const [anRes, destRes, bookRes, recRes, userRes, revRes] = await Promise.all([
+      const [anRes, destRes, bookRes, recRes, userRes, revRes, dbRes] = await Promise.all([
         api.get('/analytics/overview'),
         api.get('/destinations?sort=popular'),
         api.get('/bookings'),
         api.get('/tourism-records'),
         api.get('/users'),
         api.get('/reviews'),
+        api.get('/databricks/status').catch(() => ({ data: null })),
       ]);
       setAnalytics(anRes.data);
       setDestinations(destRes.data.destinations || []);
@@ -109,6 +117,7 @@ export default function AdminDashboardPage() {
       setRecords(recRes.data.records || []);
       setVisitors(userRes.data.visitors || []);
       setReviews(revRes.data.reviews || []);
+      setDatabricksStatus(dbRes.data);
     } catch (err) {
       console.error('Admin load error:', err);
     } finally {
@@ -149,6 +158,51 @@ export default function AdminDashboardPage() {
       notify('Exported full TourVista JSON bundle for Google Drive / Databricks.');
     } catch (err) {
       alert(err.message);
+    }
+  };
+
+  const handleDownloadNotebook = async () => {
+    try {
+      const response = await api.get('/databricks/notebook', { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', 'tourvista_lakehouse_pipeline.py');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      notify('Downloaded Databricks Lakehouse PySpark notebook.');
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleDatabricksTest = async () => {
+    setDatabricksBusy(true);
+    setDatabricksResult('');
+    try {
+      const { data } = await api.post('/databricks/test');
+      setDatabricksResult(`Connected to Databricks SQL Warehouse (${data.state}).`);
+    } catch (err) {
+      setDatabricksResult(`Connection check: ${err.message}`);
+    } finally {
+      setDatabricksBusy(false);
+    }
+  };
+
+  const handleDatabricksSync = async () => {
+    setDatabricksBusy(true);
+    setDatabricksResult('');
+    try {
+      const { data } = await api.post('/databricks/sync');
+      setDatabricksResult(
+        `Synced to ${data.namespace}: ${data.tables.bronze_destinations} destinations, ${data.tables.bronze_tourism_records} telemetry records, ${data.tables.bronze_bookings} bookings, ${data.tables.bronze_reviews} reviews.`
+      );
+      notify('Synced live TourVista tables to Databricks Delta Lake.');
+    } catch (err) {
+      setDatabricksResult(`Sync status: ${err.message}`);
+    } finally {
+      setDatabricksBusy(false);
     }
   };
 
@@ -814,6 +868,112 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: DATABRICKS LAKEHOUSE SYNC */}
+      {activeTab === 'databricks' && (
+        <div className="mt-7 space-y-6">
+          <div className="rounded-2xl border border-stone-200 bg-white p-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Cloud className="h-5 w-5 text-[#E36414]" />
+                  <h2 className="font-display text-xl font-bold text-[#0F4C5C]">
+                    Databricks Lakehouse & Google Drive Pipeline
+                  </h2>
+                </div>
+                <p className="mt-1 text-sm text-slate-600">
+                  Sync live MongoDB collections directly into Databricks Unity Catalog Delta tables
+                  or import the PySpark Medallion pipeline notebook.
+                </p>
+              </div>
+              <span
+                className={`self-start rounded-full px-3 py-1 text-xs font-bold ${
+                  databricksStatus?.configured
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                }`}
+              >
+                {databricksStatus?.configured ? 'Workspace Connected' : 'Awaiting Workspace Credentials'}
+              </span>
+            </div>
+
+            <div className="mt-5 grid gap-4 sm:grid-cols-3">
+              <div className="rounded-xl border border-stone-200 bg-[#FAF9F6] p-4">
+                <p className="text-xs font-semibold text-slate-500">Target Unity Catalog</p>
+                <p className="mt-1 font-mono text-sm font-bold text-[#0F4C5C]">
+                  {databricksStatus?.targetNamespace || 'workspace.tourvista'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-stone-200 bg-[#FAF9F6] p-4">
+                <p className="text-xs font-semibold text-slate-500">Databricks Host</p>
+                <p className="mt-1 truncate font-mono text-xs font-semibold text-slate-700">
+                  {databricksStatus?.host || 'Set DATABRICKS_HOST'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-stone-200 bg-[#FAF9F6] p-4">
+                <p className="text-xs font-semibold text-slate-500">SQL Warehouse ID</p>
+                <p className="mt-1 truncate font-mono text-xs font-semibold text-slate-700">
+                  {databricksStatus?.warehouseId || 'Set DATABRICKS_WAREHOUSE_ID'}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap gap-3">
+              <button
+                onClick={handleDatabricksTest}
+                disabled={databricksBusy}
+                className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-stone-50 disabled:opacity-50"
+              >
+                <RefreshCw className="h-4 w-4 text-[#0F4C5C]" />
+                Test Warehouse Connection
+              </button>
+              <button
+                onClick={handleDatabricksSync}
+                disabled={databricksBusy}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#E36414] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#c8550e] disabled:opacity-50"
+              >
+                <Database className="h-4 w-4" />
+                Sync MongoDB → Databricks Delta
+              </button>
+              <button
+                onClick={handleDownloadNotebook}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0F4C5C] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0A3642]"
+              >
+                <FileCode2 className="h-4 w-4 text-[#F4A261]" />
+                Download Databricks Notebook (.py)
+              </button>
+              <button
+                onClick={handleExportBundle}
+                className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-stone-50"
+              >
+                <Download className="h-4 w-4 text-[#2A9D8F]" />
+                Download JSON Bundle
+              </button>
+            </div>
+
+            {databricksResult && (
+              <div className="mt-4 rounded-xl border border-stone-200 bg-[#FAF9F6] px-4 py-3 text-xs font-medium text-slate-700">
+                {databricksResult}
+              </div>
+            )}
+
+            <div className="mt-6 rounded-xl border border-stone-200 bg-[#FAF9F6] p-4 text-xs text-slate-600 space-y-1.5">
+              <p className="font-bold text-slate-800">How to attach your Databricks workspace (2 options):</p>
+              <p>
+                <strong>Option 1 (Direct Server Sync):</strong> Add{' '}
+                <code>DATABRICKS_HOST</code>, <code>DATABRICKS_TOKEN</code>, and{' '}
+                <code>DATABRICKS_WAREHOUSE_ID</code> to your Railway service variables, then click{' '}
+                <strong>Sync MongoDB → Databricks Delta</strong> above.
+              </p>
+              <p>
+                <strong>Option 2 (Databricks Notebook Pull):</strong> Import{' '}
+                <code>tourvista_lakehouse_pipeline.py</code> into Databricks and run it to pull live
+                JSON directly from TourVista into Bronze, Silver, and Gold Delta tables.
+              </p>
             </div>
           </div>
         </div>
