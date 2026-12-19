@@ -2,9 +2,9 @@
 # MAGIC %md
 # MAGIC # TourVista — Smart Tourism Lakehouse Pipeline (Bronze → Silver → Gold)
 # MAGIC
-# MAGIC This Databricks notebook ingests live tourism, destination, booking, and review datasets
-# MAGIC from the **TourVista** MERN platform (`https://tourvista-web-production.up.railway.app`)
-# MAGIC and builds Medallion Architecture Delta Lake tables for analytics & ML forecasting.
+# MAGIC Serverless-compatible Databricks notebook that ingests live tourism, destination,
+# MAGIC booking, and review datasets from **TourVista** (`https://tourvista-web-production.up.railway.app`)
+# MAGIC and builds Medallion Architecture Unity Catalog Delta tables.
 
 # COMMAND ----------
 
@@ -16,7 +16,7 @@ from pyspark.sql import functions as F
 dbutils.widgets.text("tourvista_base_url", "https://tourvista-web-production.up.railway.app", "TourVista App URL")
 dbutils.widgets.text("admin_email", "admin@tourvista.com", "Admin Email")
 dbutils.widgets.text("admin_password", "Admin@123", "Admin Password")
-dbutils.widgets.text("catalog_schema", "main.tourvista", "Target Catalog.Schema")
+dbutils.widgets.text("catalog_schema", "workspace.tourvista", "Target Catalog.Schema")
 
 BASE_URL = dbutils.widgets.get("tourvista_base_url").rstrip("/")
 ADMIN_EMAIL = dbutils.widgets.get("admin_email")
@@ -45,67 +45,117 @@ auth_res = fetch_json(
 token = auth_res["token"]
 auth_headers = {"Authorization": f"Bearer {token}"}
 
-bundle = fetch_json(f"{BASE_URL}/api/analytics/export-bundle", headers=auth_headers)
-datasets = bundle["datasets"]
-print("Exported counts:", bundle["counts"])
+# Pull live datasets from TourVista REST APIs
+destinations = fetch_json(f"{BASE_URL}/api/destinations", headers=auth_headers).get("destinations", [])
+tourism_records = fetch_json(f"{BASE_URL}/api/tourism-records", headers=auth_headers).get("records", [])
+bookings = fetch_json(f"{BASE_URL}/api/bookings", headers=auth_headers).get("bookings", [])
+reviews = fetch_json(f"{BASE_URL}/api/reviews", headers=auth_headers).get("reviews", [])
+
+print(
+    f"Pulled live TourVista data: {len(destinations)} destinations, "
+    f"{len(tourism_records)} telemetry records, {len(bookings)} bookings, {len(reviews)} reviews"
+)
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 2. Create Schema & Write Bronze Delta Tables
+# MAGIC ## 2. Normalize & Write Bronze Unity Catalog Delta Tables (Serverless Spark Connect Safe)
 
 # COMMAND ----------
 
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS {TARGET_SCHEMA}")
 
-def write_bronze(records, table_name):
-    if not records:
+def write_bronze_rows(rows, table_name):
+    if not rows:
         print(f"Skipping {table_name}: empty dataset")
         return None
-    rdd = spark.sparkContext.parallelize([json.dumps(r) for r in records])
-    df = spark.read.json(rdd).withColumn("ingested_at", F.current_timestamp())
+    df = spark.createDataFrame(rows).withColumn("ingested_at", F.current_timestamp())
     full_name = f"{TARGET_SCHEMA}.{table_name}"
     df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable(full_name)
     print(f"Wrote {df.count()} rows to {full_name}")
     return df
 
-df_dest = write_bronze(datasets.get("destinations", []), "bronze_destinations")
-df_records = write_bronze(datasets.get("tourismRecords", []), "bronze_tourism_records")
-df_bookings = write_bronze(datasets.get("bookings", []), "bronze_bookings")
-df_reviews = write_bronze(datasets.get("reviews", []), "bronze_reviews")
+dest_rows = [
+    {
+        "id": str(d.get("_id", "")),
+        "name": str(d.get("name", "")),
+        "slug": str(d.get("slug", "")),
+        "country": str(d.get("country", "")),
+        "region": str(d.get("region", "")),
+        "category": str(d.get("category", "")),
+        "average_cost_per_day": float(d.get("averageCostPerDay", 0)),
+        "rating": float(d.get("rating", 0)),
+        "review_count": int(d.get("reviewCount", 0)),
+        "visitor_count_monthly": int(d.get("visitorCountMonthly", 0)),
+        "popularity_score": int(d.get("popularityScore", 0)),
+        "best_time_to_visit": str(d.get("bestTimeToVisit", "")),
+    }
+    for d in destinations
+]
+
+record_rows = [
+    {
+        "record_code": str(r.get("recordCode", "")),
+        "destination_name": str((r.get("destination") or {}).get("name", "Unknown")),
+        "country": str((r.get("destination") or {}).get("country", "")),
+        "region": str((r.get("destination") or {}).get("region", "")),
+        "category": str((r.get("destination") or {}).get("category", "")),
+        "year": int(r.get("year", 2026)),
+        "month": int(r.get("month", 1)),
+        "domestic_visitors": int(r.get("domesticVisitors", 0)),
+        "international_visitors": int(r.get("internationalVisitors", 0)),
+        "avg_stay_days": float(r.get("avgStayDays", 0.0)),
+        "tourism_revenue_usd": float(r.get("tourismRevenueUSD", 0.0)),
+        "satisfaction_index": float(r.get("satisfactionIndex", 0.0)),
+        "peak_season": bool(r.get("peakSeason", False)),
+    }
+    for r in tourism_records
+]
+
+booking_rows = [
+    {
+        "booking_reference": str(b.get("bookingReference", "")),
+        "traveler_name": str(b.get("travelerName", "")),
+        "traveler_email": str(b.get("travelerEmail", "")),
+        "destination_name": str((b.get("destination") or {}).get("name", "")),
+        "package_tier": str(b.get("packageTier", "")),
+        "estimated_total_usd": float(b.get("estimatedTotal", 0.0)),
+        "status": str(b.get("status", "")),
+        "check_in_date": str(b.get("checkInDate", ""))[:10],
+        "check_out_date": str(b.get("checkOutDate", ""))[:10],
+    }
+    for b in bookings
+]
+
+review_rows = [
+    {
+        "destination_name": str((rv.get("destination") or {}).get("name", "")),
+        "traveler_name": str((rv.get("user") or {}).get("name", "Traveler")),
+        "rating": float(rv.get("rating", 5.0)),
+        "title": str(rv.get("title", "")),
+        "travel_type": str(rv.get("travelType", "")),
+        "visit_date": str(rv.get("visitDate", "")),
+        "status": str(rv.get("status", "")),
+    }
+    for rv in reviews
+]
+
+df_dest = write_bronze_rows(dest_rows, "bronze_destinations")
+df_records = write_bronze_rows(record_rows, "bronze_tourism_records")
+df_bookings = write_bronze_rows(booking_rows, "bronze_bookings")
+df_reviews = write_bronze_rows(review_rows, "bronze_reviews")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 3. Build Silver & Gold Analytics Tables
+# MAGIC ## 3. Build Silver & Gold Analytics Delta Tables
 
 # COMMAND ----------
 
 if df_records is not None:
     silver_records = (
         df_records
-        .withColumn("destination_name", F.col("destination.name"))
-        .withColumn("country", F.col("destination.country"))
-        .withColumn("region", F.col("destination.region"))
-        .withColumn("category", F.col("destination.category"))
-        .withColumn("totalVisitors", F.col("domesticVisitors") + F.col("internationalVisitors"))
-        .select(
-            "recordCode",
-            "destination_name",
-            "country",
-            "region",
-            "category",
-            "year",
-            "month",
-            "domesticVisitors",
-            "internationalVisitors",
-            "totalVisitors",
-            "avgStayDays",
-            "tourismRevenueUSD",
-            "satisfactionIndex",
-            "peakSeason",
-            "ingested_at",
-        )
+        .withColumn("total_visitors", F.col("domestic_visitors") + F.col("international_visitors"))
     )
     silver_records.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable(
         f"{TARGET_SCHEMA}.silver_tourism_telemetry"
@@ -115,10 +165,10 @@ if df_records is not None:
         silver_records
         .groupBy("year", "month", "region", "category")
         .agg(
-            F.sum("totalVisitors").alias("total_visitors"),
-            F.sum("tourismRevenueUSD").alias("total_revenue_usd"),
-            F.round(F.avg("satisfactionIndex"), 2).alias("avg_satisfaction"),
-            F.round(F.avg("avgStayDays"), 2).alias("avg_stay_days"),
+            F.sum("total_visitors").alias("total_visitors"),
+            F.sum("tourism_revenue_usd").alias("total_revenue_usd"),
+            F.round(F.avg("satisfaction_index"), 2).alias("avg_satisfaction"),
+            F.round(F.avg("avg_stay_days"), 2).alias("avg_stay_days"),
         )
         .orderBy("year", "month", "total_visitors", ascending=[False, True, False])
     )
